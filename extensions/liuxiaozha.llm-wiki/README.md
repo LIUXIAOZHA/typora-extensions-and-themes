@@ -13,7 +13,7 @@ Maintain an Andrej Karpathy-style **LLM Wiki** directly inside Typora 2: instead
 - **Overview & Backlinks** — Live stats (wiki pages, pending raw sources, broken links, orphan pages), quick links to `index.md`, `log.md`, and `WIKI.md`, backlinks to the active document, and recent log entries.
 - **Ingest with Preview** — Select a text file from `raw/` or the currently open document, add optional focus notes, review every proposed create/update before writing, and automatically back up overwritten files under `.wiki-history/<timestamp>/`.
 - **Query & Compound** — Ask questions grounded in `index.md` and the most relevant wiki pages with clickable citations, then compound valuable answers back into the wiki.
-- **Static & AI Lint** — Instant pure-JS checks for broken links, unindexed pages, orphan pages, and short stubs; one-click `index.md` rebuild; optional AI semantic audit for contradictions and missing cross-links.
+- **Static & AI Lint** — Instant pure-JS checks for broken links, unindexed pages, orphan pages, and short stubs; one-click `index.md` rebuild; optional AI semantic audit for contradictions and missing cross-links (from the Lint tab or the **Lint Wiki Health** command).
 - **Bilingual UI & Templates** — Automatically matches English or Simplified Chinese (`language: "auto"` in settings).
 
 ## Setup

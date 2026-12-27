@@ -237,6 +237,21 @@ async function doIngest(folder, { rawRelPath, useActiveDoc, instructions, autoAp
     if (!targetRel) {
       throw new Error(msg(config.language, "Select a raw source file to ingest.", "请选择要收录的原始资料文件。"));
     }
+    const rawPrefix = `${config.rawDir}/`;
+    if (
+      targetRel.startsWith("/") ||
+      /^[A-Za-z]:\//.test(targetRel) ||
+      targetRel.split("/").includes("..") ||
+      !targetRel.startsWith(rawPrefix)
+    ) {
+      throw new Error(
+        msg(
+          config.language,
+          `Only files inside ${config.rawDir}/ can be ingested: ${targetRel}`,
+          `只能收录 ${config.rawDir}/ 目录下的原始资料：${targetRel}`,
+        ),
+      );
+    }
     report(msg(config.language, `Reading ${targetRel}…`, `读取原始资料：${targetRel}…`));
     const srcCtx = await readContextFiles(typora.workspace, folder, [targetRel], 45000);
     if (!srcCtx.files.length) {
@@ -571,7 +586,18 @@ const COMMANDS = {
       `${scan.wikiPages.length} pages | ${l.pendingRaw.length} pending | ${l.brokenLinks.length} broken | ${l.orphanPages.length} orphans | ${l.unindexedPages.length} unindexed`,
       `Wiki ${scan.wikiPages.length} 页 | 待收录 ${l.pendingRaw.length} | 断链 ${l.brokenLinks.length} | 孤立 ${l.orphanPages.length} | 未索引 ${l.unindexedPages.length}`,
     );
-    await typora.ui.toast(summary);
+    const runAi = await typora.ui.confirm(
+      `${summary}\n\n${msg(
+        config.language,
+        "Run an AI semantic audit (contradictions, thin pages, missing cross-links) with your configured model?",
+        "是否调用已配置的 AI 模型进行深度语义体检（矛盾、内容单薄、缺失交叉链接）？",
+      )}`,
+    );
+    if (!runAi) return;
+    await typora.ui.toast(msg(config.language, "Running AI semantic audit…", "AI 正在进行深度语义体检…"));
+    const res = await doAiLint(folder);
+    if (res.plan) await confirmAndApply(folder, res.plan, config.language);
+    else await typora.ui.toast(res.summary || msg(config.language, "AI audit complete.", "AI 体检完成。"));
   },
 
   async rebuildIndex() {
