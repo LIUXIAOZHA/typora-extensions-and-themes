@@ -181,6 +181,7 @@
   let pollEpoch = 0;
   let lastOpenId = "";
   let lastScanUpdated = 0;
+  let syncInFlight = false;
 
   const t = (key, vars = {}) => {
     const table = I18N[state.lang] || I18N.en;
@@ -205,7 +206,7 @@
   }
 
   function renderMarkdown(md) {
-    const src = String(md ?? "");
+    const src = String(md ?? "").replace(/\u0000/g, "\uFFFD");
     const blocks = [];
     const fenced = src.replace(/```[^\n]*\n([\s\S]*?)```/g, (_, code) => {
       const idx = blocks.push(`<pre><code>${esc(code)}</code></pre>`) - 1;
@@ -310,7 +311,8 @@
   }
 
   async function syncFromStorage() {
-    if (!view?.storage) return;
+    if (syncInFlight || !view?.storage) return;
+    syncInFlight = true;
     try {
       const scan = await view.storage.get(SCAN_KEY);
       if (scan && scan.updatedAt && scan.updatedAt !== lastScanUpdated) ingestScan(scan);
@@ -322,6 +324,8 @@
       }
     } catch {
       // Ignore transient storage reads.
+    } finally {
+      syncInFlight = false;
     }
   }
 

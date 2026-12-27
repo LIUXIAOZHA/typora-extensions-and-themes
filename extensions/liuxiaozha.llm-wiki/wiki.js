@@ -109,6 +109,24 @@ function hasFilenameToken(haystackLower, baseLower) {
   return re.test(haystackLower);
 }
 
+export function isPageCited(answerText, relPath) {
+  const ansLower = String(answerText || "").toLowerCase();
+  if (!ansLower || !relPath) return false;
+  const relLower = toPosix(relPath).toLowerCase();
+  const encLower = encodeURI(relLower).toLowerCase();
+  const baseLower = basenamePosix(relLower);
+  const stemLower = stemOf(relLower);
+  return (
+    hasPathToken(ansLower, relLower) ||
+    hasPathToken(ansLower, encLower) ||
+    hasPathToken(ansLower, baseLower) ||
+    (stemLower.length >= 2 &&
+      (ansLower.includes(`[[${stemLower}]]`) ||
+        ansLower.includes(`[[${stemLower}|`) ||
+        ansLower.includes(`[[${stemLower}#`)))
+  );
+}
+
 function toRelPath(wsNorm, absPath) {
   const norm = toPosix(absPath);
   if (!norm.startsWith(wsNorm + "/")) return null;

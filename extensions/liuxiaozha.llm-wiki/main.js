@@ -6,6 +6,7 @@ import {
   buildRebuildIndexOp,
   defaultTemplates,
   getConfig,
+  isPageCited,
   nowStamp,
   rankWikiPages,
   readContextFiles,
@@ -91,9 +92,12 @@ function validatePlanOperations(operations, config, allowCore = true) {
     throw new Error(msg(config.language, "AI returned invalid operations.", "AI 返回的 operations 不是数组。"));
   }
   const clean = [];
-  const rawPrefix = `${config.rawDir.toLowerCase()}/`;
-  const wikiPrefix = `${config.wikiDir.toLowerCase()}/`;
-  const coreSet = new Set(["index.md", "log.md", config.schemaFile.toLowerCase()]);
+  // Keep allowlist prefixes strictly case-sensitive to avoid sibling dir mismatches on Linux,
+  // while blocking protected dirs case-insensitively to prevent bypasses on macOS/Windows.
+  const rawLower = config.rawDir.toLowerCase();
+  const rawPrefixLower = `${rawLower}/`;
+  const wikiPrefix = `${config.wikiDir}/`;
+  const coreSet = new Set(["index.md", "log.md", config.schemaFile]);
 
   for (const item of operations) {
     if (!item || typeof item !== "object") continue;
@@ -101,19 +105,19 @@ function validatePlanOperations(operations, config, allowCore = true) {
     const relPath = normalizeRelPath(item.path);
     const content = typeof item.content === "string" ? item.content : "";
     if (!relPath || relPath.startsWith("/") || /^[A-Za-z]:\//.test(relPath)) {
-      throw new Error(`Invalid target path: ${item.path}`);
-    }
-    if (relPath.split("/").includes("..") || relPath.startsWith(".git/") || relPath.startsWith(".wiki-history/")) {
-      throw new Error(`Forbidden path: ${relPath}`);
+      throw new Error(msg(config.language, `Invalid target path: ${item.path}`, `无效的目标路径：${item.path}`));
     }
     const lower = relPath.toLowerCase();
-    if (lower === config.rawDir.toLowerCase() || lower.startsWith(rawPrefix)) {
-      throw new Error(`Refusing to modify read-only raw folder: ${relPath}`);
+    if (relPath.split("/").includes("..") || lower.startsWith(".git/") || lower.startsWith(".wiki-history/")) {
+      throw new Error(msg(config.language, `Forbidden path: ${relPath}`, `禁止写入受保护路径：${relPath}`));
     }
-    const inWiki = lower.startsWith(wikiPrefix);
-    const isCore = allowCore && coreSet.has(lower);
+    if (lower === rawLower || lower.startsWith(rawPrefixLower)) {
+      throw new Error(msg(config.language, `Refusing to modify read-only raw folder: ${relPath}`, `拒绝修改只读原始资料目录：${relPath}`));
+    }
+    const inWiki = relPath.startsWith(wikiPrefix);
+    const isCore = allowCore && coreSet.has(relPath);
     if (!inWiki && !isCore) {
-      throw new Error(`Writes must stay inside ${config.wikiDir}/ or core files: ${relPath}`);
+      throw new Error(msg(config.language, `Writes must stay inside ${config.wikiDir}/ or core files: ${relPath}`, `写入路径必须位于 ${config.wikiDir}/ 或核心文件内：${relPath}`));
     }
     clean.push({
       op,
@@ -177,6 +181,7 @@ async function doApplyPlan(folder, { operations, logEntry }) {
   const res = await applyWorkspaceWrites(typora.process, platform(), {
     workspace: folder,
     rawDir: config.rawDir,
+    lang: config.language,
     operations: safeOps.map(({ op, path, content }) => ({ op, path, content })),
     logEntry: typeof logEntry === "string" ? logEntry : "",
   });
@@ -200,6 +205,7 @@ async function doRebuildIndex(folder) {
   const res = await applyWorkspaceWrites(typora.process, platform(), {
     workspace: folder,
     rawDir: config.rawDir,
+    lang: config.language,
     operations: op.operations,
     logEntry: op.logEntry,
   });
@@ -335,7 +341,7 @@ async function doQuery(folder, { question } = {}, report = () => {}) {
   report(msg(config.language, "Synthesizing answer…", "AI 正在综合回答…"));
   const answer = await typora.ai.complete({ system, prompt, maxTokens: 4096 });
   const citedPages = scan.wikiPages
-    .filter((p) => answer.includes(p.relPath) || answer.includes(p.relPath.split("/").pop()))
+    .filter((p) => isPageCited(answer, p.relPath))
     .map((p) => ({ relPath: p.relPath, absPath: p.absPath, title: p.title }));
   return { question: q, answer, citedPages };
 }
@@ -467,7 +473,7 @@ async function handleBridgeRequest(req) {
     else if (req.action === "query") data = await doQuery(folder, req.payload || {}, setProgress);
     else if (req.action === "compound") data = await doCompound(folder, req.payload || {}, setProgress);
     else if (req.action === "ai_lint") data = await doAiLint(folder, setProgress);
-    else throw new Error(`Unknown action: ${req.action}`);
+    else throw new Error(msg(config.language, `Unknown action: ${req.action}`, `未知操作：${req.action}`));
 
     await typora.storage.set(RES_KEY, { id: req.id, action: req.action, status: "done", data, updatedAt: Date.now() });
   } catch (err) {
@@ -552,9 +558,12 @@ const COMMANDS = {
       useActiveDoc: choice === "__ACTIVE__",
       rawRelPath: choice === "__ACTIVE__" ? "" : choice,
       instructions: typeof instructions === "string" ? instructions : "",
-      autoApply: false,
     });
-    if (res.status === "preview") await confirmAndApply(folder, res.plan, config.language);
+    if (res.status === "preview") {
+      await confirmAndApply(folder, res.plan, config.language);
+    } else {
+      await typora.ui.toast(msg(config.language, `Wrote ${res.applied.applied.length} file(s).`, `已写入 ${res.applied.applied.length} 个文件。`));
+    }
   },
 
   async query() {
@@ -571,8 +580,12 @@ const COMMANDS = {
       `${res.answer.slice(0, 700)}${res.answer.length > 700 ? "\n…" : ""}\n\n${msg(config.language, "Compound this answer back into the wiki?", "是否将此回答沉淀写回 Wiki？")}`,
     );
     if (save) {
-      const comp = await doCompound(folder, { question: res.question, answer: res.answer, autoApply: false });
-      if (comp.status === "preview") await confirmAndApply(folder, comp.plan, config.language);
+      const comp = await doCompound(folder, { question: res.question, answer: res.answer });
+      if (comp.status === "preview") {
+        await confirmAndApply(folder, comp.plan, config.language);
+      } else {
+        await typora.ui.toast(msg(config.language, `Wrote ${comp.applied.applied.length} file(s).`, `已写入 ${comp.applied.applied.length} 个文件。`));
+      }
     }
   },
 
